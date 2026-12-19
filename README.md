@@ -47,11 +47,15 @@ Changing Style updates Featured previews locally. For a built-in scene the style
 
 The prompt accepts up to 500 characters, including spaces. The counter updates while typing and pastes are trimmed to fit. Click outside the popover to dismiss it. The wallpaper keeps running. Use **Quit** in the popover to stop.
 
-### Import a photo offline
+### Import a photo
 
-Choose a **Style** first or keep **Original** for the photo’s colors. Click **Import Image…** and select a JPEG, PNG or HEIC still image. Glyphscape converts the photo to colored ASCII locally. No API key is needed and the photo stays on your Mac.
+Choose a **Style** first or keep **Original** for the photo’s colors. Click **Import Image…** and select a JPEG, PNG or HEIC still image. In offline or procedural mode the photo goes straight to colored ASCII on your Mac.
 
-The photo opens in **Still** mode. Click **Motion** for drifting light and particles, or switch back to **Still** to stop animation. **Save** stores a resized copy with the selected palette and playback mode in **Gallery → Saved**. The original file can then move or be deleted. The prompt and **Apply** remain available for a separate scene.
+In **Image API** mode, choose **Use Original** for local conversion or enter a change such as “Turn the streetlights on and add reflections on the wet pavement” and click **Edit with OpenAI**. Only that button sends a resized copy and your prompt (up to 500 characters) to the [Image edits API](https://developers.openai.com/api/reference/resources/images/methods/edit) for one billable request. Glyphscape converts the returned picture to ASCII with your selected palette. The original file is unchanged. See the key setup below to enable edits.
+
+The photo opens in **Still** mode. Click **Motion** for drifting light and particles, or switch back to **Still** to stop animation. **Save** stores the imported or edited image with the selected palette and playback mode in **Gallery → Saved**. The original file can then move or be deleted. With **Edit Photo** checked, type a change in the main prompt and press **Apply** or Return. Confirm **Edit with OpenAI** to send the current picture and prompt for one billable edit. You can edit again, including after opening a saved photo. Uncheck **Edit Photo** to request a separate scene.
+
+If launched normally without a key, Glyphscape asks for an OpenAI API key in a secure field when you confirm a photo edit. It keeps the key in memory for photo edits until you quit or an edit fails. New scene prompts remain offline. Explicit `--offline` and `--procedural` launches disable photo edits. An edit changes a still picture. Motion adds ambient effects and cannot animate a specific action like flapping wings.
 
 Use a single image up to 64 MiB and 64 megapixels, with each dimension between 32 and 16,384 pixels. Images are oriented, reduced to at most 720 pixels on the longer side and center-cropped to fit each screen.
 

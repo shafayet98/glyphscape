@@ -202,3 +202,43 @@ private func jpeg(width: Int = 128) throws -> Data {
         #expect(frame(item.scene, 2) == frame(item.scene.isStill ? entry.scene : moving, 2))
     }
 }
+
+@Test func photoEditUsesImportedPixelsAndRendersTheReturnedPhoto() async throws {
+    let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".jpg")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try jpeg(width: 1600).write(to: url)
+    let original = try await Gallery().importPhoto(at: url, style: .ghibli)
+    guard case .photo(let png, _) = original.scene.source else {
+        Issue.record("Expected imported photo")
+        return
+    }
+    let editor = try #require(HybridSceneGenerator(apiKey: "test", model: "custom").photoEditor)
+    let prompt = "Ocean"
+    let request = try editor.editRequest(original, prompt: prompt)
+    #expect(request.url?.absoluteString == "https://api.openai.com/v1/images/edits")
+    let data = try #require(request.httpBody)
+    let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(body["model"] as? String == "custom")
+    #expect(body["images"] as? [[String: String]] == [["image_url": "data:image/png;base64," + png.base64EncodedString()]])
+    #expect((body["prompt"] as? String)?.contains(prompt) == true)
+    #expect(!String(decoding: data, as: UTF8.self).contains(url.lastPathComponent))
+    for invalid in ["  ", String(repeating: "x", count: 501)] {
+        #expect(throws: SceneError.invalidScene) { try editor.editRequest(original, prompt: invalid) }
+    }
+    let result = try jpeg()
+    let edited = try OpenAIImageGenerator.editedPhoto(imageResponse(result), prompt: prompt, style: original.style)
+    #expect(edited.scene.isStill && edited.scene.isImported)
+    #expect(edited.style == original.style)
+    #expect(edited.prompt == prompt)
+    let next = try editor.editRequest(edited, prompt: "Make the dragon fly forward")
+    let nextData = try #require(next.httpBody)
+    let nextBody = try #require(JSONSerialization.jsonObject(with: nextData) as? [String: Any])
+    #expect(nextBody["images"] as? [[String: String]] == [["image_url": "data:image/jpeg;base64," + result.base64EncodedString()]])
+    #expect((nextBody["prompt"] as? String)?.contains("Make the dragon fly forward") == true)
+    let expected = try Scene(photo: result, animated: false, style: .ghibli)
+    func frame(_ scene: Scene) -> ASCIIFrame {
+        Renderer.frame(scene: scene, columns: 96, rows: 40, elapsed: 0)
+    }
+    #expect(frame(edited.scene) == frame(expected))
+    #expect(frame(edited.scene) != frame(original.scene))
+}

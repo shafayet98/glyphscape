@@ -7,6 +7,8 @@ final class WallpaperApp: NSObject, NSApplicationDelegate {
     private let playback = Playback()
     private let prompts: PromptController
     private let mode: String
+    private let allowSessionKey: Bool
+    private var photoEditor: OpenAIImageGenerator?
     private lazy var desktop = DesktopHost { [playback] frame in
         WallpaperView(frame: frame, playback: playback)
     }
@@ -22,8 +24,10 @@ final class WallpaperApp: NSObject, NSApplicationDelegate {
     private var loadingPhoto: Task<Void, Never>?
     private var statusItem: NSStatusItem?
 
-    init(generator: any SceneGenerating, mode: String) {
+    init(generator: any SceneGenerating, mode: String, allowSessionKey: Bool) {
+        self.allowSessionKey = allowSessionKey
         self.mode = mode
+        photoEditor = (generator as? HybridSceneGenerator)?.photoEditor
         prompts = PromptController(generator: generator)
     }
 
@@ -81,22 +85,81 @@ final class WallpaperApp: NSObject, NSApplicationDelegate {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         panel.prompt = "Import"
-        panel.message = "Convert a photo to ASCII on this Mac. Switch between Still and Motion after import."
+        panel.message = photoEditor == nil
+            ? (allowSessionKey ? "Import locally, then use Edit Photo to make changes with an OpenAI API key." : "Local ASCII conversion. Relaunch without mode flags for AI edits.")
+            : "Next, choose local ASCII conversion or describe an edit."
         let result = panel.runModal()
         showPrompt()
         guard result == .OK, let url = panel.url else { return }
         loadingPhoto?.cancel()
+        prompts.select(active)
         promptBar.setStatus("Reading image…")
         loadingPhoto = Task {
+            let original: GalleryEntry
             do {
-                let entry = try await gallery.importPhoto(at: url, style: style)
-                try Task.checkCancellation()
-                promptBar.clearPrompt()
-                prompts.select(entry)
-                apply(entry, canSave: true)
-                promptBar.setStatus("Local image · Still")
+                original = try await gallery.importPhoto(at: url, style: style)
             } catch {
                 if !Task.isCancelled { promptBar.setStatus("Choose a valid JPEG, PNG or HEIC up to 64 MB and 64 MP.") }
+                return
+            }
+            guard !Task.isCancelled else { return }
+            var entry = original
+            if let photoEditor {
+                popover.performClose(nil)
+                let choice = photoChoice(for: url)
+                showPrompt()
+                switch choice {
+                case .cancel:
+                    promptBar.setStatus("Import cancelled")
+                    return
+                case .local:
+                    break
+                case .edit(let prompt):
+                    promptBar.setStatus("Editing photo with OpenAI…")
+                    do {
+                        entry = try await photoEditor.edit(original, prompt: prompt, style: style)
+                    } catch {
+                        guard !Task.isCancelled else { return }
+                        if allowSessionKey { self.photoEditor = nil }
+                        promptBar.setStatus("Edit failed · " + error.localizedDescription)
+                        return
+                    }
+                }
+            }
+            guard !Task.isCancelled else { return }
+            promptBar.clearPrompt()
+            prompts.select(entry)
+            apply(entry, canSave: true)
+            promptBar.setStatus(entry.id == original.id ? "Local image · Still" : "Edited image · Still")
+        }
+    }
+
+    private enum PhotoChoice {
+        case local, edit(String), cancel
+    }
+
+    private func photoChoice(for url: URL) -> PhotoChoice {
+        let alert = NSAlert()
+        alert.messageText = "Edit before converting to ASCII?"
+        alert.informativeText = """
+        Edit with OpenAI sends a resized copy of \(url.lastPathComponent) and your prompt for one billable request. Use Original keeps the photo on this Mac and ignores the prompt.
+        """
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 360, height: 24))
+        field.placeholderString = "Make the sky pink and add a crescent moon"
+        field.setAccessibilityLabel("Photo edit prompt")
+        alert.accessoryView = field
+        alert.window.initialFirstResponder = field
+        alert.addButton(withTitle: "Use Original").keyEquivalent = ""
+        alert.addButton(withTitle: "Edit with OpenAI")
+        alert.addButton(withTitle: "Cancel")
+        while true {
+            switch alert.runModal() {
+            case .alertFirstButtonReturn: return .local
+            case .alertSecondButtonReturn:
+                let prompt = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !prompt.isEmpty && prompt.count <= PromptController.maxCharacters { return .edit(prompt) }
+                alert.messageText = "Describe an edit in 1–\(PromptController.maxCharacters) characters"
+            default: return .cancel
             }
         }
     }
@@ -111,7 +174,74 @@ final class WallpaperApp: NSObject, NSApplicationDelegate {
         promptBar.setStatus(animated ? "Local image · Motion" : "Local image · Still")
     }
 
+    private func editActivePhoto(_ text: String, style: WallpaperStyle) {
+        let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty, prompt.count <= PromptController.maxCharacters else {
+            promptBar.setStatus("Describe a change in 1–\(PromptController.maxCharacters) characters")
+            return
+        }
+        guard photoEditor != nil || allowSessionKey else {
+            promptBar.setStatus("For edits, relaunch without --offline or --procedural")
+            return
+        }
+        let source = active
+        let alert = NSAlert()
+        alert.messageText = "Edit this photo with OpenAI?"
+        alert.informativeText = """
+        Send the current photo and your prompt for one billable still image edit. Motion adds ambient effects only.
+
+        “\(prompt)”
+        """
+        let key = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 24))
+        if photoEditor == nil {
+            alert.informativeText += "\n\nEnter your OpenAI API key for photo edits until you quit."
+            key.placeholderString = "OpenAI API key"
+            key.setAccessibilityLabel("OpenAI API key")
+            alert.accessoryView = key
+            alert.window.initialFirstResponder = key
+        }
+        alert.addButton(withTitle: "Edit with OpenAI")
+        alert.addButton(withTitle: "Cancel")
+        popover.performClose(nil)
+        let result = alert.runModal()
+        showPrompt()
+        guard result == .alertFirstButtonReturn, active.id == source.id else { return }
+        if photoEditor == nil {
+            let value = key.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !value.isEmpty, !value.contains(where: \.isWhitespace) else {
+                promptBar.setStatus("Enter an OpenAI API key to edit")
+                return
+            }
+            let model = ProcessInfo.processInfo.environment["OPENAI_IMAGE_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            photoEditor = HybridSceneGenerator(apiKey: value, model: model.isEmpty ? nil : model).photoEditor
+        }
+        guard let photoEditor else { return }
+        loadingPhoto?.cancel()
+        prompts.select(source)
+        promptBar.setStatus("Editing photo with OpenAI…")
+        loadingPhoto = Task {
+            do {
+                let edited = try await photoEditor.edit(source, prompt: prompt, style: style)
+                try Task.checkCancellation()
+                let entry = GalleryEntry(prompt: prompt, style: style,
+                                         scene: edited.scene.withMotion(!source.scene.isStill))
+                if promptBar.promptText == text { promptBar.clearPrompt() }
+                prompts.select(entry)
+                apply(entry, canSave: true)
+                promptBar.setStatus(entry.scene.isStill ? "Edited image · Still" : "Edited image · Motion")
+            } catch {
+                guard !Task.isCancelled else { return }
+                if allowSessionKey { self.photoEditor = nil }
+                promptBar.setStatus("Edit failed · " + error.localizedDescription)
+            }
+        }
+    }
+
     private func submit(_ text: String, style: WallpaperStyle) {
+        if active.scene.isImported && promptBar.editingPhoto {
+            editActivePhoto(text, style: style)
+            return
+        }
         loadingPhoto?.cancel()
         prompts.submit(text, style: style) { [weak self] update in
             guard let self else { return }

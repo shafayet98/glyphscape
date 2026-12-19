@@ -64,7 +64,7 @@ struct Glyphscape {
                 mode = "Image API"
             }
             print("Glyphscape · \(mode) · Try rose forest, ocean or glowing candle.")
-            delegate = WallpaperApp(generator: generator, mode: mode)
+            delegate = WallpaperApp(generator: generator, mode: mode, allowSessionKey: arguments.isEmpty && key.isEmpty)
         }
         app.delegate = delegate
         withExtendedLifetime(delegate) {

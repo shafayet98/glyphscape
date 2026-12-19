@@ -17,6 +17,7 @@ package struct OfflineSceneGenerator: SceneGenerating {
 
 package struct HybridSceneGenerator: SceneGenerating {
     private let custom: any SceneGenerating
+    package var photoEditor: OpenAIImageGenerator? { custom as? OpenAIImageGenerator }
 
     package init(apiKey: String, model: String? = nil) {
         custom = OpenAIImageGenerator(apiKey: apiKey, model: model ?? OpenAIImageGenerator.defaultModel)

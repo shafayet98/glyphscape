@@ -12,6 +12,8 @@ final class PromptBar: NSViewController, NSTextFieldDelegate {
     var onMotion: ((Bool) -> Void)?
     var onResize: ((NSSize) -> Void)?
     var onDismiss: (() -> Void)?
+    private let editPhoto = NSButton(checkboxWithTitle: "Edit Photo", target: nil, action: nil)
+    var editingPhoto: Bool { !editPhoto.isHidden && editPhoto.state == .on }
     private let field = NSTextField()
     private let status = NSTextField(labelWithString: "")
     private let stylePicker = NSPopUpButton()
@@ -105,7 +107,12 @@ final class PromptBar: NSViewController, NSTextFieldDelegate {
             button.bezelStyle = .rounded
             button.target = self
         }
-        let tools = NSStackView(views: [styleLabel, stylePicker, galleryButton, saveButton])
+        editPhoto.isHidden = true
+        editPhoto.controlSize = .small
+        editPhoto.target = self
+        editPhoto.action = #selector(changeTarget)
+        editPhoto.toolTip = "Uncheck to describe a new scene"
+        let tools = NSStackView(views: [styleLabel, stylePicker, galleryButton, saveButton, editPhoto])
         tools.orientation = .horizontal
         tools.alignment = .centerY
         tools.spacing = 8
@@ -247,6 +254,8 @@ final class PromptBar: NSViewController, NSTextFieldDelegate {
         onMotion?(motion.selectedSegment == 1)
     }
 
+    var promptText: String { field.currentEditor()?.string ?? field.stringValue }
+
     func clearPrompt() {
         field.currentEditor()?.string = ""
         field.stringValue = ""
@@ -258,7 +267,17 @@ final class PromptBar: NSViewController, NSTextFieldDelegate {
         status.toolTip = text
     }
 
+    @objc private func changeTarget() {
+        field.placeholderString = editingPhoto ? "Describe a change to this photo…" : "Describe a scene…"
+        field.setAccessibilityLabel(editingPhoto ? "Photo edit prompt" : "Wallpaper prompt")
+    }
+
     func markActive(_ entry: GalleryEntry, canSave: Bool) {
+        if previews.active.id != entry.id {
+            editPhoto.isHidden = !entry.scene.isImported
+            editPhoto.state = entry.scene.isImported ? .on : .off
+            changeTarget()
+        }
         motion.isHidden = !entry.scene.isImported
         motion.selectedSegment = entry.scene.isStill ? 0 : 1
         previews.active = (entry.id, entry.style)
@@ -303,6 +322,6 @@ final class PromptBar: NSViewController, NSTextFieldDelegate {
 
     @objc private func submit() {
         closeGallery()
-        onSubmit(field.stringValue, style)
+        onSubmit(promptText, style)
     }
 }
