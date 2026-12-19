@@ -1,0 +1,8 @@
+/.build/
+/.swiftpm/
+.DS_Store
+.env
+.env.*
+!.env.example
+/example_video.mov
+*.bundle
