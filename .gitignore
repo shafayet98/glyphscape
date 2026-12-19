@@ -6,3 +6,5 @@
 !.env.example
 /example_video.mov
 *.bundle
+
+/Glyphscape.app/

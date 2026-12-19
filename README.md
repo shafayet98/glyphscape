@@ -1,10 +1,20 @@
 # Glyphscape
 
-Glyphscape is a macOS live wallpaper launched from the terminal. It draws colored ASCII behind Finder’s desktop icons. Click the terminal icon in the macOS menu bar to change the wallpaper. The prompt stays hidden until you open it.
+Glyphscape draws colored ASCII behind Finder’s desktop icons. Click the terminal icon in the macOS menu bar to change the wallpaper. The prompt stays hidden until you open it.
 
 ## Setup
 
 Use macOS 14 or later and Swift 6 from Xcode 16 or newer, or the matching Command Line Tools. Run these commands from the Glyphscape folder. The Swift package uses system frameworks and has no third-party dependencies.
+
+### Run independently of Terminal
+
+Run `./run.command` once. It builds a locally signed `Glyphscape.app` in this folder and asks macOS to open it. Once the shell prompt returns, you can close Terminal. You can also double-click the built app in Finder. To stop it, click the menu bar icon and choose **Quit**.
+
+For automatic startup, enable **Start at Login** in the popover. Approve it in System Settings if macOS asks. Keep the app at that location. Uncheck the box to disable automatic startup. Quitting stops the current session and leaves the login preference unchanged.
+
+Finder and login launches typically lack the shell’s `OPENAI_API_KEY`. Glyphscape starts with Ocean and works offline without a key. To use your exported key, quit any running copy and launch from the configured terminal. You can then close that terminal. The app does not store the key in the bundle or login item.
+
+Quit before changing startup flags or rebuilding a running copy. Use `./run.command --build-app` to build only, or `./run.command --foreground` to keep the app attached to Terminal for debugging. The probe, preview and help commands always run in the foreground.
 
 ### 1. Check the desktop layer
 
@@ -35,7 +45,7 @@ The ocean scene opens with an aerial view of surf washing over sand. Click the G
 
 Changing Style updates Featured previews locally. For a built-in scene the style changes its palette and preserves the composition and motion. For a custom prompt the style directs the model when you press **Apply**. Browsing styles and choosing a gallery tile never send a request.
 
-The prompt accepts up to 500 characters, including spaces. The counter updates while typing and pastes are trimmed to fit. Click outside the popover to dismiss it. The wallpaper keeps running. Use **Quit** in the popover or Ctrl-C in the launch terminal to stop.
+The prompt accepts up to 500 characters, including spaces. The counter updates while typing and pastes are trimmed to fit. Click outside the popover to dismiss it. The wallpaper keeps running. Use **Quit** in the popover to stop.
 
 ### Import a photo offline
 

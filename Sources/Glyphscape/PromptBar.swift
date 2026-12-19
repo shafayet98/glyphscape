@@ -1,8 +1,10 @@
 import AppKit
+import ServiceManagement
 import GlyphscapeCore
 
 @MainActor
 final class PromptBar: NSViewController, NSTextFieldDelegate {
+    private let login = NSButton(checkboxWithTitle: "Start at Login", target: nil, action: nil)
     private let counter = NSTextField(labelWithString: "")
     private let motion = NSSegmentedControl(labels: ["Still", "Motion"], trackingMode: .selectOne,
                                              target: nil, action: nil)
@@ -27,7 +29,7 @@ final class PromptBar: NSViewController, NSTextFieldDelegate {
         stylePicker.toolTip = entry.style.direction
         onChoose(entry)
     }
-    private let barHeight: CGFloat = 125
+    private let barHeight: CGFloat = 158
     private let onSubmit: (String, WallpaperStyle) -> Void
     private let onChoose: (GalleryEntry) -> Void
     private let onSave: () -> Void
@@ -121,6 +123,11 @@ final class PromptBar: NSViewController, NSTextFieldDelegate {
         imports.spacing = 8
         imports.orientation = .horizontal
         imports.alignment = .centerY
+        login.controlSize = .small
+        login.target = self
+        login.action = #selector(toggleLogin)
+        login.isEnabled = Bundle.main.bundleURL.pathExtension == "app"
+        login.toolTip = login.isEnabled ? "Open Glyphscape when you sign in to this Mac" : "Open Glyphscape.app to enable this option"
         let quit = NSButton(title: "Quit", target: NSApp, action: #selector(NSApplication.terminate(_:)))
         quit.controlSize = .small
         quit.toolTip = "Quit Glyphscape"
@@ -135,13 +142,13 @@ final class PromptBar: NSViewController, NSTextFieldDelegate {
         let divider = NSBox()
         divider.boxType = .separator
 
-        for control in [field, counter, apply, status, tools, divider, imports, quit] {
+        for control in [field, counter, apply, status, tools, divider, imports, login, quit] {
             control.translatesAutoresizingMaskIntoConstraints = false
             surface.addSubview(control)
         }
         NSLayoutConstraint.activate([
             field.leadingAnchor.constraint(equalTo: surface.leadingAnchor, constant: 16),
-            field.centerYAnchor.constraint(equalTo: surface.bottomAnchor, constant: -102),
+            field.centerYAnchor.constraint(equalTo: surface.bottomAnchor, constant: -135),
             field.trailingAnchor.constraint(equalTo: counter.leadingAnchor, constant: -8),
             counter.centerYAnchor.constraint(equalTo: field.centerYAnchor),
             counter.trailingAnchor.constraint(equalTo: apply.leadingAnchor, constant: -8),
@@ -149,13 +156,15 @@ final class PromptBar: NSViewController, NSTextFieldDelegate {
             apply.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -10),
             divider.leadingAnchor.constraint(equalTo: field.leadingAnchor),
             divider.trailingAnchor.constraint(equalTo: status.trailingAnchor),
-            divider.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -81),
+            divider.bottomAnchor.constraint(equalTo: surface.bottomAnchor, constant: -114),
             tools.leadingAnchor.constraint(equalTo: field.leadingAnchor),
-            tools.centerYAnchor.constraint(equalTo: surface.bottomAnchor, constant: -60),
-            quit.centerYAnchor.constraint(equalTo: tools.centerYAnchor),
+            tools.centerYAnchor.constraint(equalTo: surface.bottomAnchor, constant: -93),
+            login.leadingAnchor.constraint(equalTo: tools.leadingAnchor),
+            login.centerYAnchor.constraint(equalTo: surface.bottomAnchor, constant: -19),
+            quit.centerYAnchor.constraint(equalTo: login.centerYAnchor),
             quit.trailingAnchor.constraint(equalTo: apply.trailingAnchor),
             imports.leadingAnchor.constraint(equalTo: tools.leadingAnchor),
-            imports.centerYAnchor.constraint(equalTo: surface.bottomAnchor, constant: -22),
+            imports.centerYAnchor.constraint(equalTo: surface.bottomAnchor, constant: -55),
             stylePicker.widthAnchor.constraint(equalToConstant: 158),
             status.leadingAnchor.constraint(equalTo: imports.trailingAnchor, constant: 8),
             status.trailingAnchor.constraint(equalTo: surface.trailingAnchor, constant: -16),
@@ -175,7 +184,32 @@ final class PromptBar: NSViewController, NSTextFieldDelegate {
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        refreshLogin()
         view.window?.makeFirstResponder(field)
+    }
+
+    private func refreshLogin() {
+        guard login.isEnabled else { return }
+        let status = SMAppService.mainApp.status
+        login.state = status == .enabled ? .on : .off
+        login.title = status == .requiresApproval ? "Approve Start at Login…" : "Start at Login"
+    }
+
+    @objc private func toggleLogin() {
+        let service = SMAppService.mainApp
+        do {
+            if service.status == .enabled {
+                try service.unregister()
+            } else if service.status != .requiresApproval {
+                try service.register()
+            }
+            if service.status == .requiresApproval {
+                SMAppService.openSystemSettingsLoginItems()
+            }
+        } catch {
+            setStatus("Login setting failed. Check System Settings → Login Items.")
+        }
+        refreshLogin()
     }
 
     override func viewDidDisappear() {

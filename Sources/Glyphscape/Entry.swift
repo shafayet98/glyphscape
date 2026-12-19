@@ -9,6 +9,8 @@ struct Glyphscape {
         ./run.command                   Use local presets and generate artwork for custom prompts
         ./run.command --offline         Use built-in scenes only
         ./run.command --procedural      Use the JSON scene generator for custom prompts
+        ./run.command --build-app       Build Glyphscape.app without opening it
+        ./run.command --foreground      Keep the process attached to Terminal for debugging
         ./run.command --probe           Check native desktop window placement
         ./run.command --preview forest  Print a frame (forest, ocean, moonlit or candle)
         """

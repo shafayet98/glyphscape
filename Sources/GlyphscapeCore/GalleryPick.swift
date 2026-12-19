@@ -40,7 +40,8 @@ package enum GalleryPick: String, CaseIterable, Sendable {
     }
 
     private func artwork(_ resource: String, prompt: String) throws -> Scene {
-        guard let url = Bundle.module.url(forResource: resource, withExtension: "png") else {
+        let resources = Bundle.main.bundleURL.pathExtension == "app" ? Bundle.main : Bundle.module
+        guard let url = resources.url(forResource: resource, withExtension: "png") else {
             throw ArtworkError.unavailable
         }
         return try Scene(artwork: Artwork(data: Data(contentsOf: url), prompt: prompt))
