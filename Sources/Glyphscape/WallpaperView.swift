@@ -49,6 +49,11 @@ final class WallpaperView: NSView {
         if playback.scene.isStill && window != nil { redraw() }
     }
 
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        if window != nil { updatePlayback() }
+    }
+
     fileprivate func updatePlayback() {
         refresh?.invalidate()
         refresh = nil
@@ -114,9 +119,9 @@ private final class GlyphView: NSView {
 
     func prepare(scene: Scene, elapsed: TimeInterval) {
         guard bounds.width > 0, bounds.height > 0 else { return }
-        let dense = scene.usesArtwork && (window?.backingScaleFactor ?? 2) >= 2
-        if layout?.size != bounds.size || layout?.dense != dense {
-            layout = Layout(size: bounds.size, dense: dense, preview: preview)
+        let scale = window?.backingScaleFactor ?? 2
+        if layout?.size != bounds.size || layout?.scale != scale || layout?.artwork != scene.usesArtwork {
+            layout = Layout(size: bounds.size, scale: scale, artwork: scene.usesArtwork, preview: preview)
         }
         guard let layout else { return }
         grid = Renderer.frame(scene: scene, columns: layout.columns, rows: layout.rows, elapsed: elapsed,
@@ -131,8 +136,7 @@ private final class GlyphView: NSView {
         for (index, cell) in frame.cells.enumerated() where cell.glyph != 32 {
             let column = index % frame.columns
             let row = index / frame.columns
-            let position = CGPoint(x: layout.left + CGFloat(column) * layout.advance,
-                                   y: layout.baseline - CGFloat(row) * layout.lineHeight)
+            let position = CGPoint(x: layout.positionsX[column], y: layout.positionsY[row])
             batches[cell.color, default: GlyphBatch()].append(layout.glyphs[Int(cell.glyph) - 32], at: position)
         }
 
@@ -154,24 +158,26 @@ private final class GlyphView: NSView {
 
     private struct Layout {
         let size: NSSize
-        let dense: Bool
+        let scale: CGFloat
+        let artwork: Bool
         let font: CTFont
         let glyphs: [CGGlyph]
-        let advance: CGFloat
-        let lineHeight: CGFloat
-        let columns: Int
-        let rows: Int
-        let left: CGFloat
-        let baseline: CGFloat
+        let positionsX: [CGFloat]
+        let positionsY: [CGFloat]
+        var columns: Int { positionsX.count }
+        var rows: Int { positionsY.count }
 
-        init(size: NSSize, dense: Bool, preview: Bool) {
+        init(size: NSSize, scale: CGFloat, artwork: Bool, preview: Bool) {
             self.size = size
-            self.dense = dense
+            self.scale = scale
+            self.artwork = artwork
+            let dense = artwork && scale >= 2
+            let pixelGrid = artwork && !preview && !dense ? ArtworkGrid(size: size, scale: scale) : nil
             let maxColumns = dense ? Renderer.maxArtColumns : Renderer.maxColumns
             let maxRows = dense ? Renderer.maxArtRows : Renderer.maxRows
             let minimumSize: CGFloat = preview ? (dense ? 2.25 : 3) : (dense ? 7 : 9)
-            let fontSize = max(minimumSize, size.width / (CGFloat(maxColumns) * 0.60),
-                               size.height / CGFloat(maxRows))
+            let fontSize = pixelGrid?.fontSize ?? max(minimumSize, size.width / (CGFloat(maxColumns) * 0.60),
+                                                     size.height / CGFloat(maxRows))
             let font = CTFontCreateWithName("Menlo-Bold" as CFString, fontSize, nil)
             self.font = font
             let characters = (32...126).map(UInt16.init)
@@ -181,13 +187,18 @@ private final class GlyphView: NSView {
             var character = glyphs[Int(UInt8(ascii: "M")) - 32]
             var advance = CGSize.zero
             CTFontGetAdvancesForGlyphs(font, .horizontal, &character, &advance, 1)
-            self.advance = max(1, advance.width)
-            lineHeight = preview && dense ? ceil(fontSize * 2.1) / 2 : ceil(fontSize * 1.05)
-            columns = min(maxColumns, max(1, Int(size.width / self.advance)))
-            rows = min(maxRows, max(1, Int(size.height / lineHeight)))
-            left = floor((size.width - CGFloat(columns) * self.advance) / 2)
-            let top = (size.height + CGFloat(rows) * lineHeight) / 2
-            baseline = top - (lineHeight + CTFontGetAscent(font) - CTFontGetDescent(font)) / 2
+            let step = pixelGrid?.advance ?? max(1, advance.width)
+            let line = pixelGrid?.lineHeight ?? (preview && dense ? ceil(fontSize * 2.1) / 2 : ceil(fontSize * 1.05))
+            let columns = pixelGrid?.columns ?? min(maxColumns, max(1, Int(size.width / step)))
+            let rows = pixelGrid?.rows ?? min(maxRows, max(1, Int(size.height / line)))
+            let left = floor((size.width - CGFloat(columns) * step) / 2)
+            let top = (size.height + CGFloat(rows) * line) / 2
+            let baseline = top - (line + CTFontGetAscent(font) - CTFontGetDescent(font)) / 2
+            func aligned(_ point: CGFloat) -> CGFloat {
+                pixelGrid == nil ? point : (point * scale).rounded() / scale
+            }
+            positionsX = (0..<columns).map { aligned(left + CGFloat($0) * step) }
+            positionsY = (0..<rows).map { aligned(baseline - CGFloat($0) * line) }
         }
     }
 }

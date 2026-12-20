@@ -113,7 +113,7 @@ The artwork renderer adjusts exposure, sharpens edges, and converts the image to
 
 Procedural scenes contain a background color and up to eight layers. Each layer describes a glow, disc, bar, flame, wave field, particle field, ridge, or shoreline (`surf`) with normalized position, size, color, density, speed, and a printable ASCII ramp.
 
-Retina displays use up to 400 × 180 cells for artwork. Procedural scenes and standard-resolution displays use up to 300 × 144. Core Animation scales a soft light map behind the glyphs. Each display targets up to 60 frames per second, subject to hardware, display refresh, and system load. The renderer accepts data only and computes every frame locally.
+Artwork uses up to 400 × 180 cells on both standard and Retina displays. On a standard 1920 × 1080 monitor, Glyphscape fits 384 × 120 cells to the pixel grid. Procedural scenes use up to 300 × 144 cells. Core Animation scales a soft light map behind the glyphs. Each display targets up to 60 frames per second, subject to hardware, display refresh, and system load. The renderer accepts data only and computes every frame locally.
 
 `swift test` covers image decoding and orientation, animation, rendering limits, input validation, both API payloads, style selection, preset routing, duplicate submissions, superseded results, gallery paging and saved scene playback.
 

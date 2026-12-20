@@ -206,3 +206,18 @@ private actor ControlledGenerator: SceneGenerating {
         pending.removeValue(forKey: prompt)?.resume(returning: scene)
     }
 }
+
+@Test func externalArtworkGridFitsPhysicalPixels() {
+    let hd = ArtworkGrid(size: CGSize(width: 1920, height: 1080), scale: 1)
+    #expect(hd.columns == 384 && hd.rows == 120)
+    #expect(hd.advance == 5 && hd.lineHeight == 9)
+    for (width, height) in [(1366, 768), (1920, 1070), (2560, 1440), (3440, 1440), (3840, 2160), (1080, 1920)] {
+        let grid = ArtworkGrid(size: CGSize(width: width, height: height), scale: 1)
+        #expect((1...Renderer.maxArtColumns).contains(grid.columns))
+        #expect((1...Renderer.maxArtRows).contains(grid.rows))
+        #expect(grid.advance >= 5 && grid.lineHeight >= 9)
+        #expect(abs(grid.advance * CGFloat(grid.columns) - CGFloat(width)) < 0.01)
+        #expect(abs(grid.lineHeight * CGFloat(grid.rows) - CGFloat(height)) < 0.01)
+        if width >= 1920 { #expect(grid.columns >= 384) }
+    }
+}
