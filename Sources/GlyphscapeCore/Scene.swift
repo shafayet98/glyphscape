@@ -111,8 +111,30 @@ package struct Scene: Sendable {
         return false
     }
 
-    init(photo: Data, animated: Bool, style: WallpaperStyle) throws {
-        try self.init(artwork: Artwork(data: photo, prompt: ""))
+    private(set) var loop: FrameLoop?
+    package private(set) var playingLoop = false
+    package var hasLoop: Bool { loop != nil }
+
+    func withLoop(_ frames: FrameLoop) -> Scene {
+        var copy = self
+        copy.loop = frames
+        return copy.playLoop()
+    }
+
+    package func playLoop() -> Scene {
+        guard loop != nil else { return self }
+        var copy = withMotion(true)
+        copy.playingLoop = true
+        return copy
+    }
+
+    private(set) var photoMotion: PhotoMotion?
+    package var motionSummary: String? { photoMotion?.summary }
+    package var hasPhotoMotion: Bool { photoMotion != nil }
+
+    init(photo: Data, animated: Bool, style: WallpaperStyle, plan: PhotoMotion? = nil) throws {
+        try self.init(artwork: Artwork(data: photo, prompt: "", plan: plan))
+        photoMotion = plan
         source = .photo(photo, animated: animated)
         palette = style.palette
     }
@@ -120,6 +142,7 @@ package struct Scene: Sendable {
     package func withMotion(_ animated: Bool) -> Scene {
         guard case .photo(let data, _) = source else { return self }
         var copy = self
+        copy.playingLoop = false
         copy.source = .photo(data, animated: animated)
         return copy
     }

@@ -75,6 +75,10 @@ package struct OpenAISceneGenerator: SceneGenerating {
     }
 
     static func decodeResponse(_ data: Data) throws -> Scene {
+        try Scene(json: outputText(data))
+    }
+
+    static func outputText(_ data: Data) throws -> Data {
         guard let response = try? JSONDecoder().decode(Response.self, from: data) else {
             throw GenerationError.unavailable
         }
@@ -84,7 +88,7 @@ package struct OpenAISceneGenerator: SceneGenerating {
             throw GenerationError.refused
         }
         let text = content.filter { $0.type == "output_text" }.compactMap(\.text).joined()
-        return try Scene(json: Data(text.utf8))
+        return Data(text.utf8)
     }
 
     private struct Response: Decodable {

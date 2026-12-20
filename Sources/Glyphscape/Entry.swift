@@ -52,7 +52,7 @@ struct Glyphscape {
             let mode: String
             if arguments == ["--offline"] || key.isEmpty {
                 generator = OfflineSceneGenerator()
-                mode = "Offline"
+                mode = arguments.isEmpty ? "Local presets" : "Offline"
             } else if arguments == ["--procedural"] {
                 let model = environment["OPENAI_MODEL"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let procedural = OpenAISceneGenerator(apiKey: key, model: model.isEmpty ? OpenAISceneGenerator.defaultModel : model)

@@ -13,15 +13,17 @@ struct Artwork: Sendable {
     let width: Int
     let height: Int
     let motion: ArtworkMotion
+    let photoMap: PhotoMotionMap?
     private let pixels: [SIMD4<Float>]
     private let masks: [SIMD4<Float>]
 
-    init(data: Data, prompt: String) throws {
+    init(data: Data, prompt: String, plan: PhotoMotion? = nil) throws {
         let image = try Self.thumbnail(data)
         let width = image.width
         let height = image.height
         self.width = width
         self.height = height
+        photoMap = try plan.map { try PhotoMotionMap(plan: $0, width: width, height: height) }
         self.motion = ArtworkMotion(prompt: prompt)
 
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
@@ -107,7 +109,7 @@ struct Artwork: Sendable {
         return blur(horizontal, lines: width, length: height, stride: width, spacing: 1)
     }
 
-    private static func thumbnail(_ data: Data) throws -> CGImage {
+    static func thumbnail(_ data: Data) throws -> CGImage {
         guard data.count <= 6 * 1024 * 1024,
               let source = CGImageSourceCreateWithData(data as CFData, nil),
               let type = CGImageSourceGetType(source) as String?,

@@ -6,9 +6,12 @@ import GlyphscapeCore
 final class PromptBar: NSViewController, NSTextFieldDelegate {
     private let login = NSButton(checkboxWithTitle: "Start at Login", target: nil, action: nil)
     private let counter = NSTextField(labelWithString: "")
-    private let motion = NSSegmentedControl(labels: ["Still", "Motion"], trackingMode: .selectOne,
+    private let motion = NSSegmentedControl(labels: ["Still", "Motion", "Loop"], trackingMode: .selectOne,
                                              target: nil, action: nil)
     var onImport: ((WallpaperStyle) -> Void)?
+    private let retryMotion = NSButton()
+    var onRetryMotion: (() -> Void)?
+    var onLoop: (() -> Void)?
     var onMotion: ((Bool) -> Void)?
     var onResize: ((NSSize) -> Void)?
     var onDismiss: (() -> Void)?
@@ -126,7 +129,12 @@ final class PromptBar: NSViewController, NSTextFieldDelegate {
         motion.target = self
         motion.action = #selector(changeMotion)
         motion.setAccessibilityLabel("Imported image playback")
-        let imports = NSStackView(views: [photo, motion])
+        retryMotion.title = "Reanalyze…"
+        retryMotion.controlSize = .small
+        retryMotion.isHidden = true
+        retryMotion.target = self
+        retryMotion.action = #selector(reanalyze)
+        let imports = NSStackView(views: [photo, motion, retryMotion])
         imports.spacing = 8
         imports.orientation = .horizontal
         imports.alignment = .centerY
@@ -250,8 +258,14 @@ final class PromptBar: NSViewController, NSTextFieldDelegate {
         onImport?(style)
     }
 
+    @objc private func reanalyze() {
+        closeGallery()
+        onRetryMotion?()
+    }
+
     @objc private func changeMotion() {
-        onMotion?(motion.selectedSegment == 1)
+        if motion.selectedSegment == 2 { onLoop?() }
+        else { onMotion?(motion.selectedSegment == 1) }
     }
 
     var promptText: String { field.currentEditor()?.string ?? field.stringValue }
@@ -272,14 +286,21 @@ final class PromptBar: NSViewController, NSTextFieldDelegate {
         field.setAccessibilityLabel(editingPhoto ? "Photo edit prompt" : "Wallpaper prompt")
     }
 
+    func reflectPlayback(_ scene: Scene) {
+        motion.setEnabled(onRetryMotion != nil || scene.hasLoop, forSegment: 2)
+        motion.selectedSegment = scene.playingLoop ? 2 : (scene.isStill ? 0 : 1)
+    }
+
     func markActive(_ entry: GalleryEntry, canSave: Bool) {
         if previews.active.id != entry.id {
             editPhoto.isHidden = !entry.scene.isImported
             editPhoto.state = entry.scene.isImported ? .on : .off
             changeTarget()
         }
+        retryMotion.title = entry.scene.playingLoop ? "Remake…" : "Reanalyze…"
+        retryMotion.isHidden = (!entry.scene.hasPhotoMotion && !entry.scene.playingLoop) || onRetryMotion == nil
         motion.isHidden = !entry.scene.isImported
-        motion.selectedSegment = entry.scene.isStill ? 0 : 1
+        reflectPlayback(entry.scene)
         previews.active = (entry.id, entry.style)
         saveButton.isHidden = !canSave
         saveButton.isEnabled = canSave

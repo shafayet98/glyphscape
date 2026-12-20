@@ -153,7 +153,7 @@ private final class GalleryTile: NSButton {
         didSet {
             preview.layer?.borderColor = selected ? NSColor.systemTeal.cgColor : NSColor.white.withAlphaComponent(0.14).cgColor
             preview.layer?.borderWidth = selected ? 2 : 1
-            let prefix = entry.scene.isImported ? (entry.scene.isStill ? "Still · " : "Motion · ")
+            let prefix = entry.scene.isImported ? (entry.scene.playingLoop ? "Loop · " : (entry.scene.isStill ? "Still · " : "Motion · "))
                 : (entry.scene.pick == nil ? entry.style.rawValue + " · " : "")
             caption.stringValue = (selected ? "✓  " : "") + prefix + entry.prompt
             caption.textColor = selected ? .systemTeal : .labelColor

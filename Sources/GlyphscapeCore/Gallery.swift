@@ -26,6 +26,9 @@ package actor Gallery {
         let prompt: String
         let style: WallpaperStyle
         let source: Scene.Source
+        let motion: PhotoMotion?
+        let sheet: Data?
+        let playingLoop: Bool?
     }
 
     private let folder: URL
@@ -39,7 +42,9 @@ package actor Gallery {
         guard let source = entry.scene.source, let id = UUID(uuidString: entry.id) else {
             throw SceneError.invalidScene
         }
-        let record = Record(prompt: entry.prompt, style: entry.style, source: source)
+        let record = Record(prompt: entry.prompt, style: entry.style, source: source,
+                            motion: entry.scene.photoMotion, sheet: entry.scene.loop?.sheet,
+                            playingLoop: entry.scene.playingLoop)
         let encoder = PropertyListEncoder()
         encoder.outputFormat = .binary
         let data = try encoder.encode(record)
@@ -65,7 +70,7 @@ package actor Gallery {
             guard url.pathExtension == "plist", let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent),
                   let info = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]),
                   info.isRegularFile == true, info.isSymbolicLink == false,
-                  let size = info.fileSize, size <= 7 * 1024 * 1024 else { return nil }
+                  let size = info.fileSize, size <= 13 * 1024 * 1024 else { return nil }
             return (url, id, info.contentModificationDate ?? .distantPast)
         }.sorted { $0.2 == $1.2 ? $0.0.path < $1.0.path : $0.2 > $1.2 }
         let start = min(max(0, page), files.count) * pageSize
@@ -88,7 +93,13 @@ package actor Gallery {
         let scene: Scene
         switch record.source {
         case .photo(let data, let animated):
-            scene = try Scene(photo: data, animated: animated, style: record.style)
+            let photo = try Scene(photo: data, animated: animated, style: record.style, plan: record.motion)
+            if let sheet = record.sheet {
+                let cached = try photo.withLoop(FrameLoop(sheet: sheet))
+                scene = record.playingLoop == true ? cached : cached.withMotion(animated)
+            } else {
+                scene = photo
+            }
         case .image(let data): scene = try Scene(image: data, prompt: record.prompt)
         case .procedural(let data): scene = try Scene(json: data)
         }

@@ -23,6 +23,11 @@ extension Artwork {
                     cells.append(Self.ink(pixel: sample(x: sourceX, y: sourceY), light: 1))
                     continue
                 }
+                if let photoMap {
+                    let pixel = photoMap.pixel(in: self, x: sourceX, y: sourceY, time: t)
+                    cells.append(Self.ink(pixel: pixel, light: 1))
+                    continue
+                }
                 let region = mask(x: sourceX, y: sourceY)
                 let breeze = sin(1.2 * t - 6 * x + 3 * y) + 0.37 * sin(1.73 * t - 11 * x - 4 * y)
                 let flutter = sin(2.4 * t - 16 * x + 28 * y)
@@ -48,7 +53,7 @@ extension Artwork {
                 cells.append(Self.ink(pixel: pixel, light: light))
             }
         }
-        if let time { motion.addParticles(to: &cells, columns: columns, rows: rows, time: time) }
+        if let time, photoMap == nil { motion.addParticles(to: &cells, columns: columns, rows: rows, time: time) }
         return ASCIIFrame(columns: columns, rows: rows, cells: cells)
     }
 
@@ -66,7 +71,7 @@ extension Artwork {
         return light
     }
 
-    private static func ink(pixel: SIMD4<Float>, light: Float) -> Cell {
+    static func ink(pixel: SIMD4<Float>, light: Float) -> Cell {
         let signal = max(0, pixel.w * light)
         let density = min(1, signal * 0.87 + min(signal, 0.5) * 0.30 + 0.045)
         let glyph = glyphs[Int(density * Float(glyphs.count - 1))]

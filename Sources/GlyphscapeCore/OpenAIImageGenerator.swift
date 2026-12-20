@@ -33,24 +33,61 @@ package struct OpenAIImageGenerator: SceneGenerating {
         return try OpenAIRequest.post(to: endpoint, key: apiKey, body: body, timeout: 180)
     }
 
+    package func generateLoop(_ entry: GalleryEntry, focus: String) async throws -> Scene {
+        let request = try loopRequest(entry, focus: focus)
+        try Task.checkCancellation()
+        let result = try await OpenAIRequest.send(request, limit: Self.responseLimit)
+        try Task.checkCancellation()
+        return try entry.scene.withLoop(FrameLoop(sheet: Self.imageData(result)))
+    }
+
+    func loopRequest(_ entry: GalleryEntry, focus: String) throws -> URLRequest {
+        guard case .photo(let photo, _) = entry.scene.source,
+              focus.count <= PromptController.maxCharacters else { throw SceneError.invalidScene }
+        let grid = try FrameLoop.template(photo: photo)
+        let body: [String: Any] = [
+            "model": model, "images": [["image_url": try Self.imageURL(grid)]],
+            "prompt": """
+            Edit this 4 by 4 contact sheet into 16 consecutive keyframes of a single five-second
+            cyclic animation. Keep the EXACT existing layout of four equal columns and four equal
+            rows. Each frame is 512 by 288, full bleed. Read left to right, then top to bottom.
+            Determine the principal moving subject and animate its natural action with clearly
+            different, progressive poses, matching the original style, identity, mood and lighting.
+            Preserve a locked camera, fixed horizon and consistent background. Frame one is the
+            source pose. Each subsequent tile advances by 1/16 of a cycle. The final tile is one
+            step BEFORE the initial pose so the next step returns to frame one. Keep the subject
+            in view throughout. No captions, labels, borders, gutters, ASCII or panel lines.
+            Motion preference: \(focus.isEmpty ? "Infer from the scene." : focus)
+            """,
+            "size": "2048x1152", "quality": "medium", "n": 1,
+            "output_format": "jpeg", "output_compression": 94
+        ]
+        return try OpenAIRequest.post(to: URL(string: "https://api.openai.com/v1/images/edits")!,
+                                      key: apiKey, body: body, timeout: 240)
+    }
+
     package func edit(_ entry: GalleryEntry, prompt: String, style: WallpaperStyle) async throws -> GalleryEntry {
         let request = try editRequest(entry, prompt: prompt)
         let data = try await OpenAIRequest.send(request, limit: Self.responseLimit)
         return try Self.editedPhoto(data, prompt: prompt, style: style)
     }
 
-    func editRequest(_ entry: GalleryEntry, prompt: String) throws -> URLRequest {
-        guard case .photo(let image, _) = entry.scene.source,
-              !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              prompt.count <= PromptController.maxCharacters else { throw SceneError.invalidScene }
+    static func imageURL(_ image: Data) throws -> String {
         let format: String
         if image.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) { format = "png" }
         else if image.starts(with: [255, 216, 255]) { format = "jpeg" }
         else { throw ArtworkError.unavailable }
+        return "data:image/\(format);base64," + image.base64EncodedString()
+    }
+
+    func editRequest(_ entry: GalleryEntry, prompt: String) throws -> URLRequest {
+        guard case .photo(let image, _) = entry.scene.source,
+              !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              prompt.count <= PromptController.maxCharacters else { throw SceneError.invalidScene }
         let endpoint = URL(string: "https://api.openai.com/v1/images/edits")!
         let body: [String: Any] = [
             "model": model,
-            "images": [["image_url": "data:image/\(format);base64," + image.base64EncodedString()]],
+            "images": [["image_url": try Self.imageURL(image)]],
             "prompt": """
             Edit the supplied photo. Preserve the composition and all details unrelated to the change.
             Return the edited picture without ASCII effects. Requested change: \(prompt)

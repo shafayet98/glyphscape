@@ -242,3 +242,200 @@ private func jpeg(width: Int = 128) throws -> Data {
     #expect(frame(edited.scene) == frame(expected))
     #expect(frame(edited.scene) != frame(original.scene))
 }
+
+private func motionResponse(_ plan: PhotoMotion) throws -> Data {
+    let json = String(decoding: try JSONEncoder().encode(plan), as: UTF8.self)
+    let message: [String: Any] = ["type": "message", "content": [["type": "output_text", "text": json]]]
+    return try JSONSerialization.data(withJSONObject: ["status": "completed", "output": [message]])
+}
+
+@Test func photoAnalysisIsScopedAndReplaysOffline() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let data = try jpeg()
+    let still = try Scene(photo: data, animated: false, style: .original)
+    let entry = GalleryEntry(prompt: "private-name", style: .original, scene: still)
+    let generator = OpenAIImageGenerator(apiKey: "test", model: "image-only")
+    let request = try generator.motionRequest(entry)
+    #expect(request.url?.path == "/v1/responses")
+    let body = try #require(request.httpBody)
+    let object = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+    #expect(object["store"] as? Bool == false)
+    #expect(!String(decoding: body, as: UTF8.self).contains(entry.prompt))
+    let input = try #require(object["input"] as? [[String: Any]])
+    let content = try #require(input.first?["content"] as? [[String: String]])
+    #expect(content.first?["image_url"] == "data:image/jpeg;base64," + data.base64EncodedString())
+
+    let points: [PhotoMotion.Point] = [.init(x: 0, y: 500), .init(x: 1000, y: 500),
+                                       .init(x: 1000, y: 1000), .init(x: 0, y: 1000)]
+    let surf = PhotoMotion.Region(effect: .surf, points: points, degrees: 90, speed: 52, strength: 85)
+    let result = try OpenAIImageGenerator.animatedPhoto(entry, response: motionResponse(.init(regions: [surf])))
+    #expect(result.hasPhotoMotion && !result.isStill)
+    func frame(_ scene: Scene, _ t: Double) -> ASCIIFrame {
+        Renderer.frame(scene: scene, columns: 96, rows: 40, elapsed: t, displayAspect: 1.2)
+    }
+    let start = frame(result, 0)
+    let later = frame(result, 2)
+    #expect(start != later)
+    #expect(start.cells.prefix(1920) == later.cells.prefix(1920))
+    #expect(start.cells.prefix(1920) == frame(still, 0).cells.prefix(1920))
+    let paused = result.withMotion(false)
+    #expect(frame(paused, 1) == frame(still, 0))
+    try await Gallery(folder: folder).save(GalleryEntry(prompt: entry.prompt, style: .original, scene: paused))
+    let page = try await Gallery(folder: folder).saved(page: 0)
+    let restored = try #require(page.entries.first?.scene)
+    #expect(restored.isStill && restored.hasPhotoMotion)
+    #expect(frame(restored.withMotion(true), 2) == later)
+
+    let invalid = PhotoMotion.Region(effect: .water, points: points, degrees: 90, speed: -1, strength: 50)
+    for regions in [[], [invalid], Array(repeating: surf, count: 13)] {
+        let response = try motionResponse(PhotoMotion(regions: regions))
+        #expect(throws: (any Error).self) { try OpenAIImageGenerator.animatedPhoto(entry, response: response) }
+    }
+}
+
+@Test(arguments: PhotoMotion.Effect.allCases)
+func eachPhotoEffectAnimatesInsideItsOutline(effect: PhotoMotion.Effect) throws {
+    let points: [PhotoMotion.Point] = [.init(x: 0, y: 0), .init(x: 500, y: 0),
+                                      .init(x: 500, y: 1000), .init(x: 0, y: 1000)]
+    let zone = PhotoMotion.Region(effect: effect, points: points, degrees: 90, speed: 50, strength: 90)
+    let scene = try Scene(photo: jpeg(), animated: true, style: .original, plan: .init(regions: [zone]))
+    func render(_ time: Double) -> [Cell] {
+        Renderer.frame(scene: scene, columns: 128, rows: 80, elapsed: time, displayAspect: 1.6).cells
+    }
+    let first = render(0)
+    let later = render(1.8)
+    let changes = first.indices.filter { first[$0] != later[$0] }
+    #expect(!changes.isEmpty)
+    #expect(changes.allSatisfy { $0 % 128 < 64 })
+}
+
+@Test func flightMovesSeveralGlyphRowsAtDesktopScale() throws {
+    let outline: [PhotoMotion.Point] = [.init(x: 0, y: 250), .init(x: 1000, y: 250),
+                                         .init(x: 1000, y: 750), .init(x: 0, y: 750)]
+    let flight = PhotoMotion.Region(effect: .undulate, points: outline, degrees: 180, speed: 50, strength: 50)
+    let scene = try Scene(photo: jpeg(), animated: true, style: .original, plan: .init(regions: [flight]))
+    #expect(scene.motionSummary == "Undulate")
+    // Track the red/blue boundary at the leading end and at the trailing end.
+    let frames = (0...10).map { step in
+        Renderer.frame(scene: scene, columns: 300, rows: 96, elapsed: Double(step) / 2, displayAspect: 1.6)
+    }
+    func track(_ column: Int) -> [Int] {
+        frames.map { frame in
+            (0..<96).first { row in
+                let color = frame.cells[row * 300 + column].color
+                return color.blue > color.red
+            } ?? 96
+        }
+    }
+    let head = track(250)
+    let tail = track(35)
+    #expect((head.max() ?? 0) - (head.min() ?? 0) >= 2)
+    #expect(zip(head, tail).contains { abs($0 - $1) >= 2 })
+    let generator = OpenAIImageGenerator(apiKey: "test", model: "image-only")
+    let entry = GalleryEntry(prompt: "private-name", style: .original, scene: scene)
+    let request = try generator.motionRequest(entry, focus: "Prioritize flight")
+    let body = try #require(request.httpBody)
+    let text = String(decoding: body, as: UTF8.self)
+    #expect(text.contains("Prioritize flight"))
+    #expect(!text.contains(entry.prompt))
+}
+
+@Test func loopRequestUsesOneGridAndNoPhotoName() throws {
+    let photo = try Scene(photo: jpeg(), animated: false, style: .original)
+    let entry = GalleryEntry(prompt: "private-name", style: .original, scene: photo)
+    let editor = OpenAIImageGenerator(apiKey: "test", model: "test-model")
+    let request = try editor.loopRequest(entry, focus: "Move the clouds")
+    #expect(request.url?.path == "/v1/images/edits")
+    let data = try #require(request.httpBody)
+    let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    #expect(body["n"] as? Int == 1)
+    #expect(body["size"] as? String == "2048x1152")
+    #expect((body["prompt"] as? String)?.contains("Move the clouds") == true)
+    #expect(!String(decoding: data, as: UTF8.self).contains(entry.prompt))
+    let images = try #require(body["images"] as? [[String: String]])
+    #expect(images.count == 1)
+    let url = try #require(images.first?["image_url"])
+    let sheet = try #require(Data(base64Encoded: String(url.dropFirst("data:image/jpeg;base64,".count))))
+    let source = try #require(CGImageSourceCreateWithData(sheet as CFData, nil))
+    let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    #expect(image.width == 2048 && image.height == 1152)
+    #expect(throws: LoopError.staticSheet) { try FrameLoop(sheet: sheet) }
+    #expect(throws: LoopError.layout) { try FrameLoop(sheet: jpeg()) }
+}
+
+@Test func loopOrdersBlendsWrapsAndReopensOffline() async throws {
+    let context = try #require(CGContext(data: nil, width: 2048, height: 1152, bitsPerComponent: 8,
+                                        bytesPerRow: 8192, space: CGColorSpaceCreateDeviceRGB(),
+                                        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    for i in 0..<16 {
+        context.setFillColor(red: CGFloat(i) / 15, green: 0, blue: 1 - CGFloat(i) / 15, alpha: 1)
+        context.fill(CGRect(x: i % 4 * 512, y: (3 - i / 4) * 288, width: 512, height: 288))
+    }
+    let output = NSMutableData()
+    let writer = try #require(CGImageDestinationCreateWithData(output, "public.jpeg" as CFString, 1, nil))
+    CGImageDestinationAddImage(writer, try #require(context.makeImage()), nil)
+    try #require(CGImageDestinationFinalize(writer))
+    let still = try Scene(photo: jpeg(), animated: false, style: .original)
+    let scene = try still.withLoop(FrameLoop(sheet: output as Data))
+    func frame(_ scene: Scene, _ t: Double) -> ASCIIFrame {
+        Renderer.frame(scene: scene, columns: 72, rows: 30, elapsed: t)
+    }
+    let colors = (0..<16).map { frame(scene, Double($0) * 5 / 16).cells[0].color }
+    #expect(colors.first?.blue == 255)
+    #expect(colors.last?.red == 255)
+    #expect(colors[3].red < colors[4].red)
+    #expect(colors[7].red < colors[8].red)
+    let blend = frame(scene, 15.5 * 5 / 16).cells[0].color
+    #expect(blend.blue > 90 && blend.red > 90)
+    #expect(frame(scene, 0) == frame(scene, 5))
+    #expect(frame(scene, 1) == frame(scene, 6))
+    #expect(frame(scene.withMotion(false), 1) == frame(still, 0))
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let gallery = Gallery(folder: folder)
+    for current in [scene, scene.withMotion(false), scene.withMotion(true)] {
+        try await gallery.save(GalleryEntry(prompt: "test", style: .original, scene: current))
+    }
+    let saved = try await Gallery(folder: folder).saved(page: 0).entries
+    #expect(saved.count == 3)
+    #expect(saved.filter { $0.scene.isStill }.count == 1)
+    #expect(saved.filter { $0.scene.playingLoop }.count == 1)
+    for entry in saved {
+        #expect(frame(entry.scene.playLoop(), 1) == frame(scene, 1))
+    }
+}
+
+@Test @MainActor func normalLaunchRoutesCustomPromptsThroughSessionAfterImport() async throws {
+    let controller = PromptController(generator: OfflineSceneGenerator())
+    let photo = try Scene(photo: jpeg(), animated: false, style: .original)
+    controller.select(GalleryEntry(prompt: "private-photo", style: .original, scene: photo))
+    let spy = PromptSpy()
+    let lamp = "a book table lamp glowing"
+    var requests = [String]()
+    func session(_ prompt: String) -> (any SceneGenerating)? {
+        requests.append(prompt)
+        return spy
+    }
+    #expect(controller.submit(lamp, sessionGenerator: { _ in nil }) { _ in } == nil)
+    let task = try #require(controller.submit(lamp, sessionGenerator: session) { _ in })
+    await task.value
+    #expect(controller.submit(lamp, sessionGenerator: session) { _ in } == nil)
+    let local = try #require(controller.submit("Ocean", sessionGenerator: session) { _ in })
+    await local.value
+    let custom = try #require(controller.submit("a moon over the ocean", sessionGenerator: session) { _ in })
+    await custom.value
+    #expect(requests == [lamp, "a moon over the ocean"])
+    #expect(await spy.prompts == requests)
+}
+
+@Test @MainActor func failedPromptCanBeRetriedWithoutChangingText() async throws {
+    let controller = PromptController(generator: OfflineSceneGenerator())
+    let lamp = "a book table lamp glowing"
+    let failed = try #require(controller.submit(lamp) { _ in })
+    await failed.value
+    let spy = PromptSpy()
+    let retry = try #require(controller.submit(lamp, sessionGenerator: { _ in spy }) { _ in })
+    await retry.value
+    #expect(await spy.prompts == [lamp])
+}

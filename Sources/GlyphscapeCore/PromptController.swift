@@ -27,6 +27,7 @@ package final class PromptController {
 
     @discardableResult
     package func submit(_ input: String, style: WallpaperStyle = .original,
+                        sessionGenerator: ((String) -> (any SceneGenerating)?)? = nil,
                         onUpdate: @escaping (Update) -> Void) -> Task<Void, Never>? {
         let prompt = input.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !prompt.isEmpty else {
@@ -38,18 +39,26 @@ package final class PromptController {
             return nil
         }
         guard prompt != lastPrompt || style != lastStyle else { return nil }
+        let selected: any SceneGenerating
+        if let sessionGenerator, GalleryPick.matching(prompt, offline: false) == nil {
+            guard let custom = sessionGenerator(prompt) else { return nil }
+            selected = custom
+        } else {
+            selected = generator
+        }
         lastPrompt = prompt
         lastStyle = style
         generation?.cancel()
         onUpdate(.rendering)
-        let task = Task { [generator] in
+        let task = Task { [weak self] in
             do {
                 try Task.checkCancellation()
-                let scene = try await generator.generate(prompt, style: style)
+                let scene = try await selected.generate(prompt, style: style)
                 try Task.checkCancellation()
                 onUpdate(.ready(scene))
             } catch {
                 guard !Task.isCancelled else { return }
+                self?.lastPrompt = nil
                 let message = (error as? LocalizedError)?.errorDescription ?? "Scene request failed. Check the connection."
                 onUpdate(.message(message))
             }

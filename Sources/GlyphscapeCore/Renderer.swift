@@ -24,7 +24,12 @@ package enum Renderer {
         var frame: ASCIIFrame
         if let artwork = scene.artwork {
             let aspect = displayAspect ?? Double(columns) / (Double(rows) * 1.67)
-            frame = artwork.frame(columns: columns, rows: rows, time: scene.isStill ? nil : time, aspect: min(8, max(0.125, aspect)))
+            let crop = min(8, max(0.125, aspect))
+            if scene.playingLoop, let loop = scene.loop {
+                frame = loop.frame(columns: columns, rows: rows, time: time, aspect: crop)
+            } else {
+                frame = artwork.frame(columns: columns, rows: rows, time: scene.isStill ? nil : time, aspect: crop)
+            }
         } else {
             frame = proceduralFrame(scene: scene, columns: columns, rows: rows, time: time)
         }
